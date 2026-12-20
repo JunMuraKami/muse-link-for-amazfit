@@ -226,18 +226,27 @@ public final class Extractor {
      */
     private static JSONObject heartRateFromBlob(SQLiteDatabase db)
             throws Exception {
-        byte[] blob;
-        long dayStartMs;
+        // Several rows can share the newest day (several dataSourceIds, or
+        // a row flagged tobeDelete). Try them best-first and use the first
+        // one that holds a reading; older days are left to heartRateRecent.
         try (Cursor c = db.rawQuery(
                 "SELECT s.startDate, b.payload FROM Samples s "
                         + "JOIN BinarySamples b USING(dataId) "
-                        + "WHERE s.sampleType = 7001 "
-                        + "ORDER BY s.startDate DESC LIMIT 1", null)) {
-            if (!c.moveToFirst() || c.isNull(1)) return null;
-            dayStartMs = c.getLong(0);
-            blob = c.getBlob(1);
+                        + "WHERE s.sampleType = 7001 AND s.startDate = "
+                        + "(SELECT MAX(startDate) FROM Samples WHERE sampleType = 7001) "
+                        + "ORDER BY " + BEST_FIRST + " LIMIT 8", null)) {
+            while (c.moveToNext()) {
+                if (c.isNull(1)) continue;
+                JSONObject out = heartRateFromDayBlob(c.getLong(0), c.getBlob(1));
+                if (out != null) return out;
+            }
         }
-        if (blob.length < 8) return null;
+        return null;
+    }
+
+    private static JSONObject heartRateFromDayBlob(long dayStartMs, byte[] blob)
+            throws Exception {
+        if (blob == null || blob.length < 8) return null;
         long nowMs = System.currentTimeMillis();
         int latestMinute = -1;
         int latestBpm = 0;
