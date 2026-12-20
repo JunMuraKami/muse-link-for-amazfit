@@ -5,7 +5,7 @@
 関連リポジトリ：
 
 - 健康データ送信（スマホアプリ）：muse-link-for-amazfit（このリポジトリ）
-- 時計からのメッセージ（Zepp OSミニプログラム）：muse-chat-for-amazfit
+- 時計からのメッセージ（Zepp OSミニプログラム）：[muse-chat-for-amazfit](https://github.com/JunMuraKami/muse-chat-for-amazfit)
 
 ## 全体像
 
@@ -14,7 +14,7 @@ Amazfit ──同期──> Zeppアプリ（スマホ）
                      │ rootでDB読み取り
                      ▼
               Muse Link（スマホアプリ）
-                     │ 15分ごと、AES-256-GCM暗号化、HTTPS POST
+                     │ 設定した間隔ごと（既定30分、最短15分）、AES-256-GCM暗号化、HTTPS POST
                      ▼
               受け口（レンタルサーバーのPHP）
                      │ 暗号文のまま保存（健康30日／メッセージ直近5件）
@@ -55,7 +55,7 @@ READMEの「ビルド」「アプリの設定」のとおり。要点：
 
 ### 4. 時計アプリをビルドして入れる
 
-muse-chat-for-amazfit のREADMEのとおり。要点：
+[muse-chat-for-amazfit](https://github.com/JunMuraKami/muse-chat-for-amazfit) の AGENTS.md（エージェント向けのビルド手順）と README のとおり。要点：
 
 - `app-side/secrets.js` に送信先URL・フォールバックURL・鍵を入れる（git管理外）
 - `app.json` の `appId` は各自のZepp開発者アカウントのものに変える
@@ -72,7 +72,7 @@ muse-chat-for-amazfit のREADMEのとおり。要点：
    - リクエスト本文の保存先に変数 `body` を指定する
 4. アクション →「メールを送信」
    - 宛先：自分のMuseのメールアドレス
-   - 件名：`時計メッセージ`
+   - 件名：`ウォッチメッセージ`
    - 本文：`{lv=body}`（時計から届いた本文がそのまま入る）
 5. マクロに名前を付けて保存（例：時計メッセージ転送）
 
@@ -129,6 +129,6 @@ function decrypt(payload, keyB64) {
 
 - [ ] 受け口の `/ping` が応答し、間違った秘密文字列は404
 - [ ] スマホアプリから「今すぐ送信」で暗号化レコードが届き、復号できる
-- [ ] 定期送信（15分ごと）が続いている
+- [ ] 定期送信（設定した間隔ごと）が続いている
 - [ ] 時計から音声入力で送った文が受け口に届き、復号できる
 - [ ] 直接送信を止めた状態で、メール経由のフォールバックが届く
