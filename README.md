@@ -14,8 +14,8 @@ Amazfit（Zeppアプリ）の健康データと端末の位置情報を、自分
 
 - Zeppアプリの内部DB（平文SQLite）をroot権限で読み取り専用で開く
 - 睡眠・歩数・心拍（7001日別バイナリから）・HRVなどを直近分だけJSON化
-- 端末の位置情報を添えて、15分ごとに受け口へHTTPSでPOST
-- AES-256-GCMで暗号化して送れる（鍵を設定した場合）。サーバー上には暗号文だけが残る
+- 端末の位置情報を添えて、設定した間隔（既定30分、最短15分）ごとに受け口へHTTPSでPOST
+- AES-256-GCMで暗号化して送れる（鍵を設定した場合）。サーバーに残る健康データと位置情報は暗号文だけになる。ただし受信時刻と送信元IPアドレスは、受け口が平文で記録する
 - 読み取りに失敗したとき（再起動直後でrootが拒否されている等）は、位置情報だけの生存信号を送る
 
 鮮度は時計とZeppアプリの同期次第。普段でも10〜30分前の状態を見る形になる。
@@ -28,6 +28,7 @@ Gradleは使わず、手作業のパイプライン（aapt2 → javac → d8 →
 
 - JDK 17
 - Android SDK（platform 34、build-tools 34.0.0）
+- `zip` コマンド
 - 署名用keystore（自分で作る）
 
 ```sh
@@ -36,7 +37,7 @@ keytool -genkeypair -keystore debug.keystore -alias debug \
 JAVA_HOME=/path/to/jdk ANDROID_SDK_ROOT=/path/to/sdk ./build.sh
 ```
 
-`KEYSTORE` / `KEY_ALIAS` / `KEYSTORE_PASSWORD` で署名まわりを上書きできる。
+`KEYSTORE` / `KEY_ALIAS` / `KEYSTORE_PASSWORD` で署名まわりを上書きできる。`KEYSTORE_PASSWORD` の既定値は `android` なので、`keytool` で別のパスワードを付けたときは、ビルド時に `KEYSTORE_PASSWORD=<そのパスワード>` を指定する。
 
 ## 受け口の用意
 
@@ -44,6 +45,8 @@ JAVA_HOME=/path/to/jdk ANDROID_SDK_ROOT=/path/to/sdk ./build.sh
 
 - 健康データの保持は30日分まで、時計メッセージは直近5件まで（受け口側で自動で切り捨てる）
 - データは公開ディレクトリの外に保存される
+- 書き込みはロック付きで行うので、送信が重なってもデータは壊れない
+- 平文で保存された記録を消すには `POST /receiver.php?kind=purge-plaintext&key=<SECRET>` を送る（GETでは消えない）
 
 ## アプリの設定
 
