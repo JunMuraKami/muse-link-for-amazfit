@@ -345,7 +345,10 @@ public final class HealthSender {
      * helper are owned by root, and Zepp (a normal app uid) then cannot write
      * its own database, which stops syncing. After every root read, hand any
      * root-owned file of the databases we open back to the owner of the
-     * databases directory. Output is discarded so stdout stays pure JSON.
+     * databases directory. Such files may also carry root's SELinux label,
+     * which Zepp cannot open even once the owner is right, so restorecon
+     * puts the label back from policy (and is skipped where it is missing).
+     * Output is discarded so stdout stays pure JSON.
      */
     private static String restoreOwnershipScript(String dir) {
         String d = shellQuote(dir);
@@ -355,7 +358,8 @@ public final class HealthSender {
                 + d + "/origin_db_*; do "
                 + "[ -e \"$f\" ] || continue; "
                 + "if [ \"$(stat -c %u \"$f\")\" = 0 ]; then "
-                + "chown \"$o\" \"$f\" >/dev/null 2>&1; fi; "
+                + "chown \"$o\" \"$f\" >/dev/null 2>&1; "
+                + "restorecon \"$f\" >/dev/null 2>&1; fi; "
                 + "done; fi";
     }
 
