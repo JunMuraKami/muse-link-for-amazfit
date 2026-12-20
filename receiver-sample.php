@@ -58,9 +58,18 @@ function with_data_lock($dataDir, callable $fn) {
     }
 }
 
+// Reading the whole 30-day file on every POST (every 15-30 minutes) is
+// wasteful on shared hosting, and records only age out day by day, so trim
+// at most once per UTC day. The day of the last trim is kept in a file.
 function trim_health($dataDir, $keepDays) {
     $file = $dataDir . '/health.jsonl';
     if (!is_file($file)) return;
+    $marker = $dataDir . '/health-trimmed-on.txt';
+    $today = gmdate('Y-m-d');
+    if (is_file($marker) && trim((string)file_get_contents($marker)) === $today) {
+        return;
+    }
+    file_put_contents($marker, $today, LOCK_EX);
     $cutoff = time() - $keepDays * 86400;
     $kept = [];
     foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) as $line) {
