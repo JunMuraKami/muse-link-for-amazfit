@@ -1,0 +1,7 @@
+# Keep LF in the repository. Shell scripts must stay LF even when the
+# repository is checked out on Windows, or sh fails on the CR characters.
+* text=auto eol=lf
+*.sh text eol=lf
+*.png binary
+*.jar binary
+*.keystore binary

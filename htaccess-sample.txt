@@ -1,0 +1,8 @@
+# Place as .htaccess in the same public directory as receiver.php.
+# This keeps the existing URL shape:
+#   https://<domain>/health-<secret>
+#   https://<domain>/message-<secret>
+#   https://<domain>/ping
+RewriteEngine On
+RewriteRule ^(health|message)-([^/]+)$ receiver.php [L]
+RewriteRule ^ping$ receiver.php [L]
