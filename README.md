@@ -43,7 +43,7 @@ JAVA_HOME=/path/to/jdk ANDROID_SDK_ROOT=/path/to/sdk ./build.sh
 
 `receiver-sample.php` を自分のサーバーに置き、`$SECRET` を自分の秘密文字列に書き換える。`.htaccess` のサンプル（`htaccess-sample.txt`）を使うと、`/health-<SECRET>` のようなURLで受けられる。
 
-- 健康データの保持は30日分まで、時計メッセージは直近5件まで（受け口側で自動で切り捨てる）
+- 健康データの保持は30日分まで、時計メッセージは直近5件まで（受け口側で自動で切り捨てる。健康データの切り捨ては1日1回なので、最大で1日分ほど多く残る）
 - データは公開ディレクトリの外に保存される
 - 書き込みはロック付きで行うので、送信が重なってもデータは壊れない
 - 平文で保存された記録を消すには `POST /receiver.php?kind=purge-plaintext&key=<SECRET>` を送る（GETでは消えない）
@@ -62,3 +62,7 @@ JAVA_HOME=/path/to/jdk ANDROID_SDK_ROOT=/path/to/sdk ./build.sh
 - 健康データと位置情報は機微な情報。暗号化キーの設定を推奨する
 - Zeppアプリの更新でDBの形が変わると読み取れなくなる可能性がある
 - 自己責任で使うこと
+
+## ライセンス
+
+MIT License。詳しくは [LICENSE](LICENSE) を参照。
