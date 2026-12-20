@@ -148,6 +148,8 @@ public final class HealthSender {
         String endpoint = endpoint(context);
         try {
             URL url = validatedEndpoint(endpoint);
+            // Check the key before the (slow, root) extraction.
+            byte[] key = encryptionKeyBytes(context);
 
             JSONObject payload;
             try {
@@ -164,7 +166,7 @@ public final class HealthSender {
             payload.put("sender", "muse-link");
             payload.put("location", LocationCollector.collect(context));
             payload.put("sender_version", versionName(context));
-            int code = postJson(url, encryptIfKeySet(context, payload.toString()));
+            int code = postJson(url, encrypt(key, payload.toString()));
             if (code < 200 || code >= 300) {
                 throw new IllegalStateException("送信先がHTTP " + code + "を返しました");
             }
@@ -429,18 +431,43 @@ public final class HealthSender {
     }
 
     /**
+     * Returns null when the key is usable (or empty = plaintext), otherwise
+     * a short message for the user. Checked on save and before each send.
+     */
+    public static String encryptionKeyProblem(String keyB64) {
+        if (keyB64 == null || keyB64.isEmpty()) return null;
+        return decodeKey(keyB64) == null
+                ? "暗号化キーの形式が違います（32バイトをbase64にしたもの）" : null;
+    }
+
+    private static byte[] decodeKey(String keyB64) {
+        try {
+            byte[] key = Base64.decode(keyB64, Base64.DEFAULT);
+            return key.length == 32 ? key : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The key as bytes, null for plaintext. A malformed key is a settings
+     * problem that retrying cannot fix, so it is a ConfigException.
+     */
+    private static byte[] encryptionKeyBytes(Context context) {
+        String keyB64 = encryptionKey(context);
+        if (keyB64.isEmpty()) return null;
+        String problem = encryptionKeyProblem(keyB64);
+        if (problem != null) throw new ConfigException(problem);
+        return decodeKey(keyB64);
+    }
+
+    /**
      * AES-256-GCM envelope so the receiver stores ciphertext only.
-     * Key is a base64 32-byte key entered by the user; empty = plaintext
+     * Key is a base64 32-byte key entered by the user; null = plaintext
      * (legacy). Envelope: {"enc":"aes-256-gcm","iv":b64,"data":b64}.
      */
-    private static String encryptIfKeySet(Context context, String json)
-            throws Exception {
-        String keyB64 = encryptionKey(context);
-        if (keyB64.isEmpty()) return json;
-        byte[] key = Base64.decode(keyB64, Base64.DEFAULT);
-        if (key.length != 32) {
-            throw new IllegalStateException("暗号化キーの形式が違います");
-        }
+    private static String encrypt(byte[] key, String json) throws Exception {
+        if (key == null) return json;
         byte[] iv = new byte[12];
         new SecureRandom().nextBytes(iv);
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");

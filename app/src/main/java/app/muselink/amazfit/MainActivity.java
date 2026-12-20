@@ -58,8 +58,15 @@ public class MainActivity extends Activity {
         intervalLabel.setPadding(0, dp(12), 0, 0);
         layout.addView(intervalLabel);
 
+        intervalInput = new EditText(this);
+        intervalInput.setSingleLine(true);
+        intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+        intervalInput.setText(String.valueOf(HealthSender.intervalMinutes(this)));
+        layout.addView(intervalInput);
+
         TextView keyLabel = new TextView(this);
         keyLabel.setText("暗号化キー（空なら平文送信）");
+        keyLabel.setPadding(0, dp(12), 0, 0);
         layout.addView(keyLabel);
 
         encryptionKeyInput = new EditText(this);
@@ -70,20 +77,23 @@ public class MainActivity extends Activity {
         encryptionKeyInput.setText(HealthSender.encryptionKey(this));
         layout.addView(encryptionKeyInput);
 
-        intervalInput = new EditText(this);
-        intervalInput.setSingleLine(true);
-        intervalInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-        intervalInput.setText(String.valueOf(HealthSender.intervalMinutes(this)));
-        layout.addView(intervalInput);
-
         layout.addView(button("設定を保存", v -> {
             saveSettings();
-            showStatus("設定を保存しました");
+            String keyProblem = HealthSender.encryptionKeyProblem(
+                    HealthSender.encryptionKey(this));
+            showStatus(keyProblem == null ? "設定を保存しました"
+                    : "設定を保存しましたが、" + keyProblem);
         }));
         layout.addView(button("今すぐ送信", v -> sendNow()));
         layout.addView(button("定期送信を開始", v -> {
             try {
                 saveSettings();
+                String keyProblem = HealthSender.encryptionKeyProblem(
+                        HealthSender.encryptionKey(this));
+                if (keyProblem != null) {
+                    showStatus("開始できません: " + keyProblem);
+                    return;
+                }
                 HealthSender.schedule(this);
                 showStatus("定期送信を開始しました（"
                         + HealthSender.intervalMinutes(this) + "分ごと）");
