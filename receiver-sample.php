@@ -37,6 +37,27 @@ if (preg_match('#/(health|message)-([^/]+)$#', $path, $m)) {
 $HEALTH_KEEP_DAYS = 30;
 $MESSAGE_KEEP = 5;
 
+// Every read-modify-write of the data files (append, sequence counter,
+// trimming, purge) and every read-back runs under one exclusive lock, so two
+// requests at once cannot hand out the same seq or drop each other's lines.
+function with_data_lock($dataDir, callable $fn) {
+    if (!is_dir($dataDir)) {
+        mkdir($dataDir, 0700, true);
+    }
+    $lock = fopen($dataDir . '/.lock', 'c');
+    if ($lock === false || !flock($lock, LOCK_EX)) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => 'lock failed']);
+        exit;
+    }
+    try {
+        return $fn();
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
 function trim_health($dataDir, $keepDays) {
     $file = $dataDir . '/health.jsonl';
     if (!is_file($file)) return;
@@ -81,29 +102,38 @@ if ($kind === 'ping') {
 
 
 // Authenticated maintenance: drop plaintext records, keep encrypted only.
-//   GET /receiver.php?kind=purge-plaintext&key=<SECRET>
+// POST only, so a link preview or an accidental visit cannot delete data:
+//   POST /receiver.php?kind=purge-plaintext&key=<SECRET>
 if ($kind === 'purge-plaintext') {
     if (!hash_equals($SECRET, (string)$key) || $SECRET === 'CHANGE_ME') {
         http_response_code(404);
         echo json_encode(['ok' => false]);
         exit;
     }
-    $result = [];
-    foreach (['health.jsonl', 'messages.jsonl'] as $name) {
-        $file = $DATA_DIR . '/' . $name;
-        if (!is_file($file)) { $result[$name] = [0, 0]; continue; }
-        $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-        $kept = [];
-        foreach ($lines as $line) {
-            $rec = json_decode($line, true);
-            if (($rec['payload']['enc'] ?? '') === 'aes-256-gcm') {
-                $kept[] = $line;
-            }
-        }
-        file_put_contents($file,
-            $kept ? implode("\n", $kept) . "\n" : '', LOCK_EX);
-        $result[$name] = [count($lines), count($kept)];
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        http_response_code(405);
+        echo json_encode(['ok' => false]);
+        exit;
     }
+    $result = with_data_lock($DATA_DIR, static function () use ($DATA_DIR) {
+        $result = [];
+        foreach (['health.jsonl', 'messages.jsonl'] as $name) {
+            $file = $DATA_DIR . '/' . $name;
+            if (!is_file($file)) { $result[$name] = [0, 0]; continue; }
+            $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+            $kept = [];
+            foreach ($lines as $line) {
+                $rec = json_decode($line, true);
+                if (($rec['payload']['enc'] ?? '') === 'aes-256-gcm') {
+                    $kept[] = $line;
+                }
+            }
+            file_put_contents($file,
+                $kept ? implode("\n", $kept) . "\n" : '', LOCK_EX);
+            $result[$name] = [count($lines), count($kept)];
+        }
+        return $result;
+    });
     echo json_encode(['ok' => true, 'result' => $result]);
     exit;
 }
@@ -119,6 +149,7 @@ if (in_array($kind, ['latest', 'messages'], true)) {
         exit;
     }
     if ($kind === 'latest') {
+        // health-latest.json is replaced atomically by rename(); no lock.
         $latest = $DATA_DIR . '/health-latest.json';
         echo is_file($latest) ? file_get_contents($latest)
             : json_encode(['ok' => false, 'error' => 'no data']);
@@ -126,8 +157,11 @@ if (in_array($kind, ['latest', 'messages'], true)) {
     }
     $since = max(0, (int)($_GET['since'] ?? 0));
     $file = $DATA_DIR . '/messages.jsonl';
-    $lines = is_file($file)
-        ? file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [];
+    // Under the lock: trim_messages() rewrites the file in place.
+    $lines = with_data_lock($DATA_DIR, static function () use ($file) {
+        return is_file($file)
+            ? file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : [];
+    });
     $records = array_map(static fn($l) => json_decode($l, true), $lines);
     // seq is a monotonic total; old records without seq count from 1.
     $total = 0;
@@ -167,36 +201,39 @@ if (!is_array($payload)) {
     exit;
 }
 
-if (!is_dir($DATA_DIR)) {
-    mkdir($DATA_DIR, 0700, true);
-}
+$ok = with_data_lock($DATA_DIR, static function () use (
+        $DATA_DIR, $kind, $payload, $HEALTH_KEEP_DAYS, $MESSAGE_KEEP) {
+    $record = [
+        'received_at' => gmdate('Y-m-d\TH:i:s\Z'),
+        'from' => $_SERVER['REMOTE_ADDR'] ?? '',
+        'payload' => $payload,
+    ];
+    if ($kind === 'message') {
+        $record['seq'] = next_message_seq($DATA_DIR);
+    }
+    $line = json_encode($record, JSON_UNESCAPED_UNICODE) . "\n";
 
-$record = [
-    'received_at' => gmdate('Y-m-d\TH:i:s\Z'),
-    'from' => $_SERVER['REMOTE_ADDR'] ?? '',
-    'payload' => $payload,
-];
-if ($kind === 'message') {
-    $record['seq'] = next_message_seq($DATA_DIR);
-}
-$line = json_encode($record, JSON_UNESCAPED_UNICODE) . "\n";
+    $file = $DATA_DIR . '/'
+        . ($kind === 'health' ? 'health.jsonl' : 'messages.jsonl');
+    if (file_put_contents($file, $line, FILE_APPEND | LOCK_EX) === false) {
+        return false;
+    }
 
-$file = $DATA_DIR . '/' . ($kind === 'health' ? 'health.jsonl' : 'messages.jsonl');
-if (file_put_contents($file, $line, FILE_APPEND | LOCK_EX) === false) {
+    if ($kind === 'health') {
+        trim_health($DATA_DIR, $HEALTH_KEEP_DAYS);
+        $latest = $DATA_DIR . '/health-latest.json';
+        $tmp = $latest . '.tmp';
+        file_put_contents($tmp,
+            json_encode($record, JSON_UNESCAPED_UNICODE), LOCK_EX);
+        rename($tmp, $latest);
+    } else {
+        trim_messages($DATA_DIR, $MESSAGE_KEEP);
+    }
+    return true;
+});
+if (!$ok) {
     http_response_code(500);
     echo json_encode(['ok' => false, 'error' => 'write failed']);
     exit;
-}
-
-if ($kind === 'health') {
-    trim_health($DATA_DIR, $HEALTH_KEEP_DAYS);
-    $latest = $DATA_DIR . '/health-latest.json';
-    $tmp = $latest . '.tmp';
-    file_put_contents($tmp, json_encode($record, JSON_UNESCAPED_UNICODE), LOCK_EX);
-    rename($tmp, $latest);
-}
-
-if ($kind === 'message') {
-    trim_messages($DATA_DIR, $MESSAGE_KEEP);
 }
 echo json_encode(['ok' => true]);
